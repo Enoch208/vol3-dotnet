@@ -6,6 +6,7 @@
 ![Python](https://img.shields.io/badge/python-3.8%2B-3776ab)
 ![Images](https://img.shields.io/badge/images-Windows%20%7C%20Linux-555)
 ![Runtimes](https://img.shields.io/badge/.NET-8%20%7C%209%20%7C%2010-512bd4)
+![License](https://img.shields.io/badge/license-VSL%201.0-2ea44f)
 
 Attackers load .NET code from a byte array so that no file ever reaches the disk. `Assembly.Load(bytes)` is one line of PowerShell, and the same technique is behind Cobalt Strike's `execute-assembly` and most C# loaders. To Volatility 3 that process looks ordinary: no injected region, no odd module, nothing for `malfind` to flag.
 
@@ -30,6 +31,7 @@ PID  Process  Base            Name         Runtime list  Loader record  Headers 
 - [Repository layout](#repository-layout)
 - [Limits](#limits)
 - [Credit](#credit)
+- [License](#license)
 
 ## Quick start
 
@@ -195,3 +197,7 @@ docs/VALIDATION.md   Results and method
 ## Credit
 
 Manna, Case, Ali-Gombe and Richard, [Memory analysis of .NET and .Net Core applications](https://dfrws.org/wp-content/uploads/2022/07/2022_usa_paper-memory_analysis_of_net_and_net_core_applications.pdf) (DFRWS USA 2022), built .NET plugins for Volatility 2 and inspired this work.
+
+## License
+
+Released under the [Volatility Software License 1.0](LICENSE.txt), the same license as Volatility 3. You may use, share and build on this software for free. If you share changes or software built with it, you must publish their source under the same license.
