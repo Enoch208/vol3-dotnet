@@ -81,6 +81,8 @@ Options:
 | `--all` | `Xview` | Also show assemblies that have no finding |
 | `--unreferenced` | `Xview` | Also list .NET images in private memory that were never loaded |
 
+The [usage guide](docs/USAGE.md) goes further: symbol tables for Linux images, every option and column, saving results as CSV or JSON, checking a recovered assembly, and troubleshooting.
+
 ## A worked example
 
 The test image for this project is a Linux VM running ten .NET processes. Some of them loaded a small, harmless assembly called `DemoPayload` in the ways an attacker would. The others are clean. This is part of the `Xview` output on that image:
@@ -353,14 +355,14 @@ The contest judges entries on creativity, usefulness, effort, completeness, subm
 | Usefulness | It answers a question that Volatility 3 could not answer: what did this .NET process load that is not on disk? The output is something an analyst can act on: a hash, a file to decompile, and a list of indicators |
 | Effort | A shared analysis engine, a tolerant ECMA-335 metadata reader, Windows and Linux front ends, and a test image built for the purpose with recorded ground truth |
 | Completeness | Four plugins on two operating systems, 32-bit and 64-bit, unit tests, validation against ground truth, tampering tests, and documented limits. The open item is a run on a real Windows image |
-| Clarity of documentation | This README explains the problem, the output and the method. [docs/VALIDATION.md](docs/VALIDATION.md) gives the evidence, and [`demo`](demo) lets anyone reproduce it |
+| Clarity of documentation | This README explains the problem, the output and the method. [docs/USAGE.md](docs/USAGE.md) is the reference for running the plugins, [docs/VALIDATION.md](docs/VALIDATION.md) gives the evidence, and [`demo`](demo) lets anyone reproduce it |
 
 ### What the entry contains
 
 | Contest requirement | Where it is |
 |---|---|
 | Source code | [`plugins`](plugins), with tests in [`tests`](tests) |
-| Description of how it is used | [Installing and running](#installing-and-running), [A worked example](#a-worked-example) and [Reading the output](#reading-the-output) |
+| Description of how it is used | [docs/USAGE.md](docs/USAGE.md), with a summary in [Installing and running](#installing-and-running), [A worked example](#a-worked-example) and [Reading the output](#reading-the-output) |
 | Memory sample | Built with the scripts in [`demo`](demo). Memory images are large, so they are not stored in this repository |
 | Write-up on motivation | This section |
 
@@ -382,6 +384,7 @@ plugins/
   windows/dotnet.py    Windows front end: process list and VADs
 tests/                 Unit tests, validation, tampering and live-process tools
 demo/                  Everything needed to rebuild the memory samples
+docs/USAGE.md          Usage guide, troubleshooting and references
 docs/VALIDATION.md     Results and method
 ```
 
