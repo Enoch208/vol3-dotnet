@@ -1,16 +1,89 @@
 # vol3-dotnet
 
-**.NET memory forensics for Volatility 3.** Find the assemblies a process loaded straight from memory, and get them back.
+.NET memory forensics for Volatility 3, on Windows and Linux memory images.
 
-![Volatility 3](https://img.shields.io/badge/Volatility%203-2.28%2B-1f6feb)
-![Python](https://img.shields.io/badge/python-3.8%2B-3776ab)
-![Images](https://img.shields.io/badge/images-Windows%20%7C%20Linux-555)
-![Runtimes](https://img.shields.io/badge/.NET-8%20%7C%209%20%7C%2010-512bd4)
-![License](https://img.shields.io/badge/license-VSL%201.0-2ea44f)
+These plugins list every .NET assembly a process has loaded, point out the ones that no file on disk accounts for, recover those assemblies from memory, and describe what they can do. They were written for the 2026 Volatility Plugin Contest.
 
-Attackers load .NET code from a byte array so that no file ever reaches the disk. `Assembly.Load(bytes)` is one line of PowerShell, and the same technique is behind Cobalt Strike's `execute-assembly` and most C# loaders. To Volatility 3 that process looks ordinary: no injected region, no odd module, nothing for `malfind` to flag.
+## Contents
 
-These plugins list every .NET assembly a process has loaded, point out the ones no file accounts for, and recover them with a hash you can search for.
+1. [The problem](#the-problem)
+2. [What the plugins do](#what-the-plugins-do)
+3. [Installing and running](#installing-and-running)
+4. [A worked example](#a-worked-example)
+5. [Reading the output](#reading-the-output)
+6. [How it works](#how-it-works)
+7. [How it was tested](#how-it-was-tested)
+8. [Limits](#limits)
+9. [Volatility Plugin Contest 2026](#volatility-plugin-contest-2026)
+10. [Repository layout](#repository-layout)
+11. [Credit](#credit)
+12. [License](#license)
+
+## The problem
+
+A .NET program is made of assemblies. An assembly is a DLL or EXE that holds the program's code, in an intermediate language, together with metadata that describes its types and methods. Normally the runtime opens each assembly from a file, and the operating system records which file backs that memory.
+
+.NET also lets a program load an assembly from an array of bytes. `Assembly.Load(bytes)` is one line of PowerShell. Attackers use it because the payload never has to touch the disk: it arrives over the network, is decrypted in memory, and is loaded from there. The same technique is behind Cobalt Strike's `execute-assembly` and most C# loaders. Once the process exits, the payload is gone. A memory image may be the only place it still exists.
+
+Finding it in that image is harder than it sounds, for three reasons.
+
+**The host process is legitimate.** The payload runs inside `powershell.exe`, `dotnet`, or a normal business application. Nothing about the process itself is unusual.
+
+**There is no injected native code to find.** The payload is intermediate language, which the runtime stores as data and compiles at run time, exactly as it does for every legitimate method in the process. The operating system's module list does not include it, because the OS loader never saw it. On the test images for this project, `linux.malware.malfind` returned no rows.
+
+**Searching for .NET signatures gives too many hits.** Every assembly's metadata starts with the bytes `BSJB`, so an analyst can search for them. But every legitimate assembly has them too, and so do stale copies and fragments. One PowerShell process in the test image held 171 of these signatures. Exactly one belonged to an assembly that had been loaded from memory.
+
+Volatility 2 had research plugins for .NET (see [Credit](#credit)). Volatility 3, as of version 2.28.2, ships no plugin that reads the .NET runtime, so an analyst working in Volatility 3 is left with string searches and manual carving.
+
+## What the plugins do
+
+Instead of searching memory for things that look like assemblies, the plugins ask the .NET runtime what it loaded, and then check that answer against the operating system.
+
+There are four plugins. Each exists in a Windows and a Linux form, for example `windows.dotnet.Info` and `linux.dotnet.Info`.
+
+| Plugin | Question it answers |
+|---|---|
+| `Info` | Which processes run .NET, which version, and how many of their assemblies have no file? |
+| `Assemblies` | What is loaded in each process, where did it come from, and what is its hash? |
+| `Xview` | Do the runtime, the loader, the image headers and the operating system agree with each other? |
+| `Inspect` | What can a recovered assembly do? |
+
+The intended order is the one in the table. `Info` tells you where to look. `Xview` tells you what is wrong. `Assemblies` gives you the file and its hash. `Inspect` tells you what the file does before you open it in a decompiler.
+
+## Installing and running
+
+You need Volatility 3. The plugins were tested with version 2.28.2. They are pure Python and need nothing beyond Volatility itself.
+
+```bash
+pip install volatility3
+git clone https://github.com/Enoch208/vol3-dotnet
+cd vol3-dotnet
+```
+
+Volatility loads extra plugins from any directory you pass with `-p`. Pass the `plugins` directory of this repository:
+
+```bash
+vol -p plugins -f memory.raw windows.dotnet.Info
+vol -p plugins -f memory.raw windows.dotnet.Xview
+vol -p plugins -f memory.raw windows.dotnet.Assemblies --no-file --dump
+vol -p plugins -f memory.raw windows.dotnet.Inspect --pid 4812
+```
+
+For a Linux image, replace `windows` with `linux`.
+
+Options:
+
+| Option | Plugins | Effect |
+|---|---|---|
+| `--pid <pid> [<pid> ...]` | All | Only analyse these processes |
+| `--no-file` | `Assemblies` | Only show assemblies without a file |
+| `--dump` | `Assemblies` | Save each assembly without a file as `dotnet.<pid>.<base>.dll` |
+| `--all` | `Xview` | Also show assemblies that have no finding |
+| `--unreferenced` | `Xview` | Also list .NET images in private memory that were never loaded |
+
+## A worked example
+
+The test image for this project is a Linux VM running ten .NET processes. Some of them loaded a small, harmless assembly called `DemoPayload` in the ways an attacker would. The others are clean. This is part of the `Xview` output on that image:
 
 ```text
 $ vol -p plugins -f sample.elf linux.dotnet.Xview
@@ -19,124 +92,199 @@ PID  Process  Base            Name         Runtime list  Loader record  Headers 
 112  dotnet   0x76a2f367f000  DemoPayload  True          True           ok       False        file deleted from disk
 ```
 
-## Contents
+Read the first row from left to right. Process 94 has an assembly called `DemoPayload` at the address in `Base`. The runtime's own list includes it, and the loader has a record of it, so it really was loaded and is not a stray copy of some bytes. Its headers are intact. But `Mapped file` is `False`: the operating system has no file behind that memory. The finding is that it was loaded from memory.
 
-- [Quick start](#quick-start)
-- [Plugins](#plugins)
-- [How it works](#how-it-works)
-- [Findings explained](#findings-explained)
-- [Validation](#validation)
-- [Compatibility](#compatibility)
-- [Tests](#tests)
-- [Repository layout](#repository-layout)
-- [Limits](#limits)
-- [Credit](#credit)
-- [License](#license)
+The second row is a different case. Process 112 loaded the assembly from a file, and the file was then deleted.
 
-## Quick start
+`Xview` only prints assemblies that have a finding. A clean process shows nothing here, or only `generated at run time` rows for code it built itself.
 
-You need Volatility 3 (tested with 2.28.2). There is nothing else to install: the plugins are pure Python and use only the standard library and Volatility itself.
+The next step is `linux.dotnet.Assemblies --no-file --dump`, which writes `DemoPayload` to disk and prints its SHA256. In the validation run, that hash was identical to the hash of the original file in every case.
 
-```bash
-pip install volatility3
-git clone https://github.com/Enoch208/vol3-dotnet
-cd vol3-dotnet
-```
+Then `linux.dotnet.Inspect` reads the assembly's metadata. For `DemoPayload` the engine reports these rows:
 
-Point Volatility at the `plugins` directory with `-p`:
+| Category | Value |
+|---|---|
+| Indicator | `https://c2.example.invalid/tasks` |
+| Native import | `kernel32.dll!GetTickCount64` |
+| Native import | `user32.dll!MessageBoxW` |
+| Network | `System.Net.Http.HttpClient..ctor` |
+| Method | `Demo.Payload::GetTickCount64` |
+| Method | `Demo.Payload::MessageBoxW` |
+| Method | `Demo.Payload::Run` |
+| Method | `Demo.Payload::Client` |
+| String | `ran:https://c2.example.invalid/tasks` |
 
-```bash
-# Which processes run .NET, and do any hold an assembly without a file?
-vol -p plugins -f memory.raw windows.dotnet.Info
+So before opening a decompiler, the analyst already knows the assembly holds a URL, calls into two native Windows libraries, and creates an HTTP client. `DemoPayload` is harmless: it declares these things so that tools have something to find, and never uses them. Its source is in [`demo/linux/apps/payload`](demo/linux/apps/payload/Payload.cs).
 
-# Show only the assemblies without a file, and save them
-vol -p plugins -f memory.raw windows.dotnet.Assemblies --no-file --dump
+## Reading the output
 
-# What can the recovered assembly do?
-vol -p plugins -f memory.raw windows.dotnet.Inspect --pid 4812
-```
+Every plugin starts each row with the process ID and process name.
 
-Use `linux.dotnet.*` for Linux images. Every plugin accepts `--pid` to limit the run to chosen processes.
+### Info
 
-## Plugins
+One row per .NET process.
 
-Each plugin exists as `windows.dotnet.<Name>` and `linux.dotnet.<Name>`.
+| Column | Meaning |
+|---|---|
+| `Runtime` | Path of the runtime module the process loaded, such as `coreclr.dll` or `libcoreclr.so` |
+| `Version` | Runtime version, read from the runtime module in memory |
+| `Method` | `runtime list + loader records` when both sources are available, otherwise `loader records` |
+| `Assemblies` | Number of assemblies found |
+| `No file` | Number of those that no file accounts for. Start with the processes where this is not zero |
 
-| Plugin | Question it answers | Options |
-|---|---|---|
-| `Info` | Which processes run .NET, which version, and how many assemblies have no file? | `--pid` |
-| `Assemblies` | What is loaded, where did it come from, and what is its hash? | `--pid`, `--no-file`, `--dump` |
-| `Xview` | Do the runtime, the loader, the image headers and the OS agree? | `--pid`, `--all`, `--unreferenced` |
-| `Inspect` | What can a recovered assembly do? | `--pid` |
+### Assemblies
 
-**`Info`** is the triage view: one row per .NET process, with the runtime path, its version, the analysis method available, the assembly count and the number without a file.
+One row per assembly.
 
-**`Assemblies`** gives base, size, kind, name, version, MVID, path, missing bytes and SHA256 for each assembly. With `--dump`, every assembly without a file is written out as `dotnet.<pid>.<base>.dll`, ready for dnSpy or ILSpy.
+| Column | Meaning |
+|---|---|
+| `Base`, `Size` | Where the assembly's image sits in the process, and how large it is |
+| `Kind` | `File`, `Deleted file`, `Memory-only`, `Private copy` or `Dynamic`. Explained under [Findings](#findings) |
+| `Name`, `Version`, `MVID` | Read from the assembly's own metadata. The MVID is a GUID the compiler gives each build, so it identifies a build even if the file is renamed |
+| `Path` | The path the runtime or the operating system reports, if any |
+| `Missing` | Bytes that were not in the memory image, usually because they were paged out. If this is not zero, the hash will not match the original file |
+| `SHA256` | Hash of the recovered assembly |
+| `File output` | Name of the saved file when `--dump` is used |
 
-**`Xview`** is a cross-view. It shows only rows with a finding unless you pass `--all`. `--unreferenced` also lists valid .NET images sitting in private memory that the loader never opened, such as a payload that was staged but not yet run.
+Only assemblies without a file are read and hashed. Assemblies backed by a file show `-` in the metadata and hash columns, because the file itself is the better source for those.
 
-**`Inspect`** reads the metadata of each assembly without a file and reports, in this order: URLs and IP addresses, native imports (P/Invoke), notable API references (network, process, code loading, cryptography, native memory, registry, PowerShell), methods, and strings. It reports facts and assigns no score.
+### Xview
 
-## How it works
+One row per assembly that has a finding, or every assembly with `--all`.
 
-The plugins compare two independent sources inside the process with what the operating system knows.
+| Column | Meaning |
+|---|---|
+| `Runtime list` | Whether the runtime's list of loaded assemblies includes it. `n/a` when that list cannot be read for this runtime version |
+| `Loader record` | Whether the loader has a record of the image |
+| `Headers` | `ok`, `wiped` when the headers were overwritten, or `partial` when some of the image is missing from the memory image. `-` for assemblies backed by a file, which are not read |
+| `Mapped file` | Whether the operating system has a file behind that memory |
+| `Finding` | The conclusion drawn from the other columns |
 
-```mermaid
-flowchart LR
-    A[Memory image] --> B[Processes and<br/>memory regions]
-    B --> C{.NET runtime<br/>mapped?}
-    C --> D[Runtime list<br/>data contract, .NET 10]
-    C --> E[Loader records<br/>every tested version]
-    D --> F[Merge by<br/>image base]
-    E --> F
-    F --> G[Compare with OS view<br/>file mapped? deleted?]
-    G --> H[Finding +<br/>recovered assembly]
-```
-
-**1. The runtime's own list (.NET 10).** Since .NET 9 the runtime carries a description of its internal structures, the data contract descriptor, for Microsoft's debuggers. In .NET 10 it covers the list of loaded assemblies. The plugins read the descriptor from the memory image, so they contain no hard-coded offsets. See [`contract.py`](plugins/dotnet/contract.py) and [`runtime.py`](plugins/dotnet/runtime.py).
-
-**2. Loader records (every version tested).** For each image it opens, the runtime keeps a small record:
-
-```text
-vtable*   base*   size (4)   flags (4)   NT headers*   CLI header*        * = pointer-sized
-```
-
-The record checks itself. The vtable must point into the runtime module, both header pointers must fall inside the image that `base` names, and `size` must fit the memory mapped there. That is enough to find the records without symbols or version-specific offsets, and it still works after the image headers have been wiped. See [`loader.py`](plugins/dotnet/loader.py).
-
-**3. The OS view.** Each image base is looked up in the process's memory regions (VADs on Windows, VMAs on Linux). An assembly that the runtime loaded but no file backs is the lead. See [`analysis.py`](plugins/dotnet/analysis.py).
-
-The second source is what makes older runtimes precise. One PowerShell process in the test image held 171 .NET metadata signatures. Exactly one belonged to an assembly loaded from memory, and that is the one the plugin reported.
-
-## Findings explained
+### Findings
 
 | Finding | Meaning |
 |---|---|
 | `loaded from memory` | Loaded with no path and no file |
-| `file deleted from disk` | Loaded from a file that has since been removed |
-| `path given but not mapped from it` | .NET reports a path, but the memory is not mapped from that file |
-| `MZ/PE/metadata wiped` | The assembly is loaded, but its headers are gone |
-| `not in runtime list` | The loader has a record that the runtime's list lacks. It may be unlinked, unloaded, or opened only for inspection |
-| `generated at run time` | Code created by the program itself. Common in clean software |
-| `copy in memory, never loaded` | A valid .NET image in private memory with no loader record (`--unreferenced` only) |
+| `file deleted from disk` | Loaded from a file that has since been removed. Reported on Linux images, where the kernel marks the mapping as deleted |
+| `path given but not mapped from it` | The runtime reports a path, but the memory is not mapped from that file |
+| `MZ/PE/metadata wiped` | The assembly is loaded, but some of its headers have been overwritten. The finding names which ones |
+| `not in runtime list` | The loader has a record that the runtime's list lacks. The assembly may have been unlinked from the list, unloaded, or opened only for inspection |
+| `generated at run time` | Code the program created itself. This is common in clean software, for example compiled regular expressions |
+| `copy in memory, never loaded` | A valid .NET image in private memory that the loader has no record of. Shown only with `--unreferenced` |
 
-These are leads, not verdicts. Some legitimate software loads plugins from memory.
+These are leads, not verdicts. Some legitimate software loads plugins from memory, and the plugins assign no score.
 
-## Validation
+### Inspect
 
-Method and full results are in [docs/VALIDATION.md](docs/VALIDATION.md). In short:
+One row per fact about an assembly without a file. The `Category` column is one of:
 
-| Test | Result |
+| Category | Meaning |
 |---|---|
-| Ten Linux processes on .NET 8, 9 and 10, checked against what each process printed | 350 of 350 file-backed assemblies found |
-| Assemblies loaded from bytes, or from a file that was then deleted | 5 of 5 recovered, SHA256 matches the original |
-| Clean console apps, web apps and PowerShell | No false alarms |
-| Image edited to wipe PE headers, wipe the metadata signature, or unlink the runtime's list entry | All 3 cases reported |
-| `linux.malware.malfind` on the same images | No rows |
-| Microsoft's Windows runtimes read live under Wine, 64-bit and 32-bit | Found, SHA256 matches |
+| `Indicator` | A URL or IP address found in the assembly's strings |
+| `Native import` | A native function the assembly declares, as `library!function` |
+| `Network`, `Process`, `Code loading`, `Cryptography`, `Native memory`, `Registry`, `PowerShell` | A .NET API the assembly refers to, grouped by what it is used for |
+| `Method` | A method the assembly defines |
+| `String` | A string constant from the assembly's code |
+| `Error` | The assembly's metadata could not be read |
 
-**Not yet tested on a real Windows memory image.** The Windows front end and .NET Framework support are written but unproven. [demo/windows/README.md](demo/windows/README.md) has the steps to produce a test capture, and results are welcome.
+## How it works
 
-## Compatibility
+The analysis has six steps. The first is specific to the operating system. The rest are shared, so Windows and Linux images go through the same code.
+
+### Step 1: find the .NET processes
+
+For each process, the plugin reads the list of memory regions that the operating system keeps: VADs on Windows, VMAs on Linux. A process is treated as a .NET process when one of its regions is mapped from a runtime module: `coreclr.dll` or `libcoreclr.so` for modern .NET, `clr.dll` or `mscorwks.dll` for .NET Framework.
+
+The address of that module also gives the pointer size. A 64-bit process loads its runtime above 4 GiB and a 32-bit process cannot, so 32-bit processes on a 64-bit system are handled without extra information.
+
+### Step 2: ask the runtime what it loaded
+
+Since .NET 9, the runtime carries a description of its own internal structures, called the data contract descriptor. Microsoft added it for their debuggers. It starts with the marker `DNCCDAC`, and holds a JSON document that names each internal type and gives the offset of each field, plus a table of pointers to the runtime's global variables.
+
+The plugin finds this descriptor inside the runtime module in the memory image and reads the offsets from it. It then follows the same path a debugger would: from the application domain, to its list of assemblies, to each assembly's module, to the image the module was loaded from, and finally to that image's base address, size and flags.
+
+Because the offsets come from the memory image itself, the plugin contains no hard-coded offsets and needs no symbol files for the runtime. In .NET 10 the descriptor covers everything needed for this walk. Where it does not, the plugin skips this step and says so in the `Method` column of `Info`.
+
+The code is in [`contract.py`](plugins/dotnet/contract.py) and [`runtime.py`](plugins/dotnet/runtime.py).
+
+### Step 3: find the loader's records
+
+The second source does not depend on the runtime version. For every image the runtime opens, its loader keeps a small record with this layout:
+
+```text
+vtable*   base*   size (4 bytes)   flags (4 bytes)   NT headers*   CLI header*
+
+* = pointer-sized
+```
+
+`base` and `size` say where the image is. The last two fields point at two headers inside the image. The first field points back into the runtime module.
+
+The useful property of this record is that its fields check each other. The plugin scans the process's writable private memory for candidates, and keeps one only if all of these hold:
+
+- the first pointer lands inside the runtime module,
+- the size is plausible and the flags are small,
+- the NT headers pointer falls within the first page of the image that `base` names,
+- the CLI header pointer comes after the NT headers pointer, close to the same base,
+- the memory the record describes is actually mapped in the process.
+
+On the test images, every candidate that passed all five tests was a real image. The scan therefore needs no symbols and no version-specific offsets. It also keeps working after an attacker wipes the image's headers, because the record lives in the runtime's memory and not in the image.
+
+This second source is what makes .NET 8 and 9 precise, where the runtime's list cannot be read. The code is in [`loader.py`](plugins/dotnet/loader.py).
+
+### Step 4: merge the two sources
+
+Both sources identify an assembly by its base address, so the plugin merges them on that. When both sources are available, an assembly normally appears in both. A loader record with no entry in the runtime's list is itself a finding, reported as `not in runtime list`.
+
+Assemblies that have no image at all, because the program generated them at run time, are kept as `Dynamic`.
+
+### Step 5: compare with the operating system
+
+For each base address, the plugin looks up the memory region from step 1 and asks whether a file backs it. That gives the `Kind`:
+
+| Kind | Condition |
+|---|---|
+| `File` | The region is mapped from a file that still exists |
+| `Deleted file` | The region is mapped from a file that has been deleted |
+| `Memory-only` | No file backs the region, and the runtime reports no path |
+| `Private copy` | The runtime reports a path, but the region is not mapped from it |
+| `Dynamic` | The assembly has no image |
+
+Everything except `File` and `Dynamic` counts as an assembly without a file. The code is in [`analysis.py`](plugins/dotnet/analysis.py).
+
+### Step 6: recover and describe the assembly
+
+For an assembly without a file, the plugin reads the image out of memory. An image can be held in two layouts: as a plain copy of the file, or with its sections spread out at their run-time addresses. In the second case the plugin puts the sections back where they sit in the file. That is why the SHA256 of a recovered assembly matches the hash of the original file, and can be searched for in threat intelligence sources.
+
+If the headers have been wiped, the base and size still come from the loader record. The plugin then finds the metadata by its `BSJB` signature, or, if that was wiped too, by the runtime version string that always follows it. This is enough to recover the assembly's name, imports, methods and strings.
+
+The metadata reader follows the ECMA-335 standard and is written to tolerate damage. The unit tests flip bytes and truncate the metadata throughout, and the reader either reads what it can or reports that the metadata could not be read. It never stops the plugin. The code is in [`image.py`](plugins/dotnet/image.py), [`metadata.py`](plugins/dotnet/metadata.py) and [`capabilities.py`](plugins/dotnet/capabilities.py).
+
+## How it was tested
+
+Full results and method are in [docs/VALIDATION.md](docs/VALIDATION.md). This is a summary.
+
+**Against ground truth.** A Linux VM ran ten .NET processes on .NET 8, 9 and 10: console apps, web apps and PowerShell, some clean and some with `DemoPayload` loaded from bytes or from a file that was then deleted. Just before the memory capture, each process printed the list of assemblies that .NET itself reported. The plugin output was compared with those lists.
+
+| Measure | Result |
+|---|---|
+| Assemblies backed by a file | 350 of 350 found |
+| Assemblies without a file | 5 of 5 found, each with a SHA256 matching the original |
+| False alarms in the clean processes | None |
+| `linux.malware.malfind` on the same image | No rows |
+
+**Against tampering.** A copy of the image was edited the way an attacker with code in the process might edit memory. All three changes were reported.
+
+| Change made to the image | Result |
+|---|---|
+| PE headers zeroed | Reported as `MZ/PE wiped`. Name, imports and strings still recovered |
+| PE headers and metadata signature zeroed | Reported as `MZ/PE/metadata wiped`. Name, imports and strings still recovered |
+| Entry removed from the runtime's list | Reported as `not in runtime list` |
+
+**Against a signature search.** In three processes that each held one assembly without a file, a search for `BSJB` returned 26, 28 and 171 hits. The plugin reported one assembly in each.
+
+**Windows runtimes.** Microsoft's Windows builds of .NET 10 (64-bit and 32-bit) and .NET 8 (32-bit) were run under Wine and read from the live process. The assembly loaded from bytes was found each time, with a matching hash. This tests the runtime structures on Windows builds. It does not test the Windows plugin front end.
+
+**What has not been tested.** The plugins have not yet been run on a real Windows memory image, and .NET Framework support is written but unproven.
 
 | Runtime | Linux image | Windows runtime under Wine | Windows image |
 |---|---|---|---|
@@ -145,54 +293,99 @@ Method and full results are in [docs/VALIDATION.md](docs/VALIDATION.md). In shor
 | .NET 8 | Pass | Pass, 32-bit | Not tested yet |
 | .NET Framework 4.x | n/a | n/a | Not tested yet |
 
-The kernel must be 64-bit Intel. 32-bit processes on a 64-bit system are supported.
+### Running the tests yourself
 
-## Tests
-
-The unit tests need no memory image. They build a fake process around a small harmless fixture assembly and check record finding, 32-bit and 64-bit layouts, deleted files, wiped headers, missing pages, capability summaries and tolerance of corrupt metadata.
+The unit tests need no memory image. They build a fake process around the `DemoPayload` fixture and check record finding, 32-bit and 64-bit layouts, deleted files, wiped headers, missing pages, the capability summary, and tolerance of corrupt metadata.
 
 ```bash
 pip install volatility3 pytest
 pytest
 ```
 
-Three more tools work on real data:
+Three more scripts work on real data:
 
 | Script | Purpose |
 |---|---|
-| [`tests/validate.py`](tests/validate.py) | Compares `linux.dotnet.Assemblies` output with the ground truth each demo process printed |
-| [`tests/tamper.py`](tests/tamper.py) | Edits a copy of an image the way an attacker would, to test detection |
-| [`tests/live.py`](tests/live.py) | Runs the engine on a live Linux or Wine process through `/proc/<pid>/mem`, for checking a new .NET version quickly |
+| [`tests/validate.py`](tests/validate.py) | Compares `linux.dotnet.Assemblies` output with the list each demo process printed |
+| [`tests/tamper.py`](tests/tamper.py) | Makes the three edits above to a copy of an image |
+| [`tests/live.py`](tests/live.py) | Runs the engine on a live Linux or Wine process, for checking a new .NET version quickly |
 
-To rebuild the Linux test image yourself, [`demo/linux`](demo/linux) holds the demo apps, the `init` script that starts the ten processes, and [`capture.py`](demo/linux/capture.py), which boots the disk under QEMU and saves the RAM.
+To build a memory sample:
+
+- **Linux:** [`demo/linux`](demo/linux) holds the demo apps, the `init` script that starts the ten processes, and [`capture.py`](demo/linux/capture.py), which boots the disk image under QEMU and saves the RAM.
+- **Windows:** [`demo/windows/README.md`](demo/windows/README.md) gives the steps for a VM, covering .NET Framework in 64-bit and 32-bit, and .NET 10.
+
+## Limits
+
+- Single-file apps that build the runtime into their own executable are not detected yet, because step 1 looks for a separate runtime module.
+- Memory that was paged out cannot be recovered. The `Missing` column gives the number of absent bytes, and the hash will not match the original.
+- An attacker with code in the process can forge or destroy loader records, as with any structure held in the process's own memory.
+- `not in runtime list` needs the runtime's list, so it is only available on .NET 10.
+- `file deleted from disk` is reported on Linux images only.
+- The kernel in the image must be 64-bit Intel.
+
+## Volatility Plugin Contest 2026
+
+### Motivation
+
+Loading .NET code from memory is a common way to run a payload on Windows without writing a file, and with modern .NET the same technique works on Linux. In those cases memory is the only evidence of the payload, and memory forensics is the only way to get it back.
+
+Volatility 3 has no plugin for this today. An analyst can see that a process runs .NET, but cannot ask what it loaded. The practical fallback is a signature search, which the numbers above show to be mostly noise, followed by manual carving that fails as soon as the headers are wiped.
+
+This project gives Volatility 3 that missing ability: a direct answer to "which assemblies in this image were loaded without a file, and what are they?"
+
+### What it adds to Volatility 3
+
+- A list of loaded .NET assemblies per process, on Windows and Linux images, for 64-bit and 32-bit processes.
+- A precise answer about which of them have no file, with no false alarms on the clean test processes.
+- Recovery of those assemblies in their original file layout, with a hash that matched the original in every test.
+- Detection that survives wiped headers and unlinking from the runtime's list, because it rests on two independent sources.
+- A summary of what a recovered assembly can do, taken from its metadata.
+- No hard-coded offsets and no runtime symbol files. The offsets come from the memory image, and the loader records validate themselves.
+
+### Against the judging criteria
+
+The contest judges entries on creativity, usefulness, effort, completeness, submission date and clarity of documentation.
+
+| Criterion | What this entry offers |
+|---|---|
+| Creativity | Two sources that need no per-version offset tables: the runtime's own data contract descriptor, and loader records found by letting their fields validate each other. Comparing them with the operating system's view turns a noisy search into a cross-view |
+| Usefulness | It answers a question that Volatility 3 could not answer: what did this .NET process load that is not on disk? The output is something an analyst can act on: a hash, a file to decompile, and a list of indicators |
+| Effort | A shared analysis engine, a tolerant ECMA-335 metadata reader, Windows and Linux front ends, and a test image built for the purpose with recorded ground truth |
+| Completeness | Four plugins on two operating systems, 32-bit and 64-bit, unit tests, validation against ground truth, tampering tests, and documented limits. The open item is a run on a real Windows image |
+| Clarity of documentation | This README explains the problem, the output and the method. [docs/VALIDATION.md](docs/VALIDATION.md) gives the evidence, and [`demo`](demo) lets anyone reproduce it |
+
+### What the entry contains
+
+| Contest requirement | Where it is |
+|---|---|
+| Source code | [`plugins`](plugins), with tests in [`tests`](tests) |
+| Description of how it is used | [Installing and running](#installing-and-running), [A worked example](#a-worked-example) and [Reading the output](#reading-the-output) |
+| Memory sample | Built with the scripts in [`demo`](demo). Memory images are large, so they are not stored in this repository |
+| Write-up on motivation | This section |
 
 ## Repository layout
 
 ```text
 plugins/
-  dotnet/            Shared engine, independent of the operating system
-    loader.py          Finds loader records
-    contract.py        Reads the .NET data contract descriptor
-    runtime.py         Walks the runtime's assembly list (.NET 10)
-    analysis.py        Merges both sources with the OS view and words the finding
-    image.py           Reads one image, including images with wiped headers
-    metadata.py        Tolerant ECMA-335 metadata reader
-    capabilities.py    Summarises what an assembly can do
-    process.py         Memory regions and typed reads for one process
-    views.py           The four plugins, written once
-  linux/dotnet.py    Linux front end: process list and VMAs
-  windows/dotnet.py  Windows front end: process list and VADs
-tests/               Unit tests, validation, tampering and live-process tools
-demo/                Everything needed to reproduce the test images
-docs/VALIDATION.md   Results and method
+  dotnet/              Shared engine, independent of the operating system
+    process.py           Memory regions and typed reads for one process
+    contract.py          Reads the .NET data contract descriptor
+    runtime.py           Walks the runtime's list of assemblies
+    loader.py            Finds the loader's records
+    analysis.py          Merges both sources with the OS view and words the finding
+    image.py             Reads one image, including images with wiped headers
+    metadata.py          Tolerant ECMA-335 metadata reader
+    capabilities.py      Summarises what an assembly can do
+    views.py             The four plugins, written once
+  linux/dotnet.py      Linux front end: process list and VMAs
+  windows/dotnet.py    Windows front end: process list and VADs
+tests/                 Unit tests, validation, tampering and live-process tools
+demo/                  Everything needed to rebuild the memory samples
+docs/VALIDATION.md     Results and method
 ```
 
-## Limits
-
-- Single-file apps that build the runtime into their own executable are not detected yet.
-- Memory that was paged out cannot be recovered. The `Missing` column gives the number of absent bytes, and the hash will not match the original.
-- An attacker with code in the process can also forge or destroy loader records.
-- `not in runtime list` is only available on .NET 10.
+To understand the core idea, read `loader.py`, `runtime.py` and `analysis.py` in that order. Together they are under 400 lines.
 
 ## Credit
 
