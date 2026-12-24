@@ -1,6 +1,6 @@
 # Validation
 
-All results are from 24 December 2026, using Volatility 3 2.28.2. The ground-truth run was repeated on the development version (2.29.0, commit `d65e75a`) and gave the same passes.
+Sections 1 to 4 are from 24 December 2026, using Volatility 3 2.28.2. Section 5 repeats the Linux tests on an image rebuilt from scratch the next day. The ground-truth run was repeated on the development version (2.29.0, commit `d65e75a`) and gave the same passes.
 
 ## 1. Ground truth on a Linux image
 
@@ -55,7 +55,37 @@ Microsoft's Windows builds were run under Wine 9 and read live with `tests/live.
 | .NET 10.0.16, 32-bit | Found by both sources | Match |
 | .NET 8.0.33, 32-bit | Found by loader record | Match |
 
-## 5. Still to do
+## 5. Rebuilt from scratch
+
+On 25 December 2026 the Linux image was built again from nothing with `sh demo/linux/build.sh`, and every test that needs only the image was repeated. The host was macOS on Apple Silicon. Docker Desktop ran QEMU 8.2.2, which emulated the x86-64 guest. The guest used the same kernel (6.8.0-31-generic) and 2.5 GB of RAM, and the symbol table was made with dwarf2json 0.9.0. Volatility 3 was 2.28.2.
+
+Process IDs differ slightly from section 1 because the guest was built separately.
+
+| PID | Runtime | Scenario | Files found | Without a file | Hash |
+|---|---|---|---|---|---|
+| 93 | 10.0.16 | Loaded from bytes | 10 of 10 | 1 of 1 | Match |
+| 102 | 10.0.16 | Loaded from bytes, collectible context | 10 of 10 | 1 of 1 | Match |
+| 111 | 10.0.16 | Loaded from a file, then deleted | 10 of 10 | 1 of 1 | Match |
+| 120 | 10.0.16 | Clean | 10 of 10 | 0 of 0 | |
+| 129 | 8.0.34 | Loaded from bytes | 10 of 10 | 1 of 1 | Match |
+| 138 | 8.0.34 | Clean | 10 of 10 | 0 of 0 | |
+| 147 | 10.0.16 | Clean web app | 93 of 93 | 0 of 0 | |
+| 172 | 8.0.34 | Clean web app | 91 of 91 | 0 of 0 | |
+| 197 | 9.0.22 | PowerShell, loaded from bytes | 54 of 54 | 1 of 1 | Match |
+| 217 | 8.0.33 | PowerShell, clean | 52 of 52 | 0 of 0 | |
+
+- **Found:** 350 of 350 file-backed assemblies and 5 of 5 without a file, as in section 1.
+- **False alarms:** none in the clean processes.
+- **Extra entries:** ten, all normal framework files, as in section 1.
+- **Tampering:** `tests/tamper.py` was run on PIDs 93, 129 and 102. The three changes were reported as `MZ/PE wiped`, `MZ/PE/metadata wiped` and `not in runtime list`. `linux.dotnet.Inspect` still listed the URL, imports, methods and strings of both wiped assemblies.
+- **`linux.malware.malfind`:** no rows, on the image and on the tampered copy.
+- **`Xview --unreferenced`:** in the clean process 120, which reads the payload's bytes but never loads them, it reported the copy as `copy in memory, never loaded`.
+
+The signature-search counts in section 3 and the Wine runs in section 4 were not repeated.
+
+The exact commands and the full output are in [demo/linux/README.md](../demo/linux/README.md).
+
+## 6. Still to do
 
 - [ ] Windows 10 or 11 image: .NET 10
 - [ ] Windows image: .NET Framework 4.8, using Windows PowerShell 5.1

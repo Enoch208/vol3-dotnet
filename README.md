@@ -85,38 +85,85 @@ The [usage guide](docs/USAGE.md) goes further: symbol tables for Linux images, e
 
 ## A worked example
 
-The test image for this project is a Linux VM running ten .NET processes. Some of them loaded a small, harmless assembly called `DemoPayload` in the ways an attacker would. The others are clean. This is part of the `Xview` output on that image:
+The test image for this project is a Linux VM running ten .NET processes. Five of them loaded a small, harmless assembly called `DemoPayload` in the ways an attacker would. The other five are clean. You can build the same image with one command: see [`demo/linux`](demo/linux/README.md). All output below is from that image.
+
+**Step 1: `Info`.** Which processes run .NET, and where should we look?
 
 ```text
-$ vol -p plugins -f sample.elf linux.dotnet.Xview
-PID  Process  Base            Name         Runtime list  Loader record  Headers  Mapped file  Finding
-94   dotnet   0x7e5705c7e000  DemoPayload  True          True           ok       False        loaded from memory
-112  dotnet   0x76a2f367f000  DemoPayload  True          True           ok       False        file deleted from disk
+$ vol -p plugins -s sample/symbols -f sample/sample.elf linux.dotnet.Info
+PID  Process  Runtime                                                             Version          Method                         Assemblies  No file
+93   dotnet   /usr/lib/dotnet/shared/Microsoft.NETCore.App/10.0.16/libcoreclr.so  10.0.1626.57010  runtime list + loader records  11          1
+102  dotnet   /usr/lib/dotnet/shared/Microsoft.NETCore.App/10.0.16/libcoreclr.so  10.0.1626.57010  runtime list + loader records  11          1
+111  dotnet   /usr/lib/dotnet/shared/Microsoft.NETCore.App/10.0.16/libcoreclr.so  10.0.1626.57010  runtime list + loader records  11          1
+120  dotnet   /usr/lib/dotnet/shared/Microsoft.NETCore.App/10.0.16/libcoreclr.so  10.0.1626.57010  runtime list + loader records  10          0
+129  dotnet   /usr/lib/dotnet/shared/Microsoft.NETCore.App/8.0.34/libcoreclr.so   8.0.3426.52217   loader records                 11          1
+138  dotnet   /usr/lib/dotnet/shared/Microsoft.NETCore.App/8.0.34/libcoreclr.so   8.0.3426.52217   loader records                 10          0
+147  dotnet   /usr/lib/dotnet/shared/Microsoft.NETCore.App/10.0.16/libcoreclr.so  10.0.1626.57010  runtime list + loader records  95          0
+172  dotnet   /usr/lib/dotnet/shared/Microsoft.NETCore.App/8.0.34/libcoreclr.so   8.0.3426.52217   loader records                 91          0
+197  pwsh     /opt/pwsh75/libcoreclr.so                                           9.0.2226.52218   loader records                 60          1
+217  pwsh     /opt/pwsh74/libcoreclr.so                                           8.0.3326.52219   loader records                 56          0
 ```
 
-Read the first row from left to right. Process 94 has an assembly called `DemoPayload` at the address in `Base`. The runtime's own list includes it, and the loader has a record of it, so it really was loaded and is not a stray copy of some bytes. Its headers are intact. But `Mapped file` is `False`: the operating system has no file behind that memory. The finding is that it was loaded from memory.
+Ten processes run .NET, on four runtime versions. Five of them have a `1` in the `No file` column. Those five are exactly the ones that loaded `DemoPayload`.
 
-The second row is a different case. Process 112 loaded the assembly from a file, and the file was then deleted.
+**Step 2: `Xview`.** What is wrong with them?
 
-`Xview` only prints assemblies that have a finding. A clean process shows nothing here, or only `generated at run time` rows for code it built itself.
+```text
+$ vol -p plugins -s sample/symbols -f sample/sample.elf linux.dotnet.Xview
+PID  Process  Base            Name         Runtime list  Loader record  Headers  Mapped file  Finding
+93   dotnet   0x77786d241000  DemoPayload  True          True           ok       False        loaded from memory
+102  dotnet   0x7545d97cf000  DemoPayload  True          True           ok       False        loaded from memory
+111  dotnet   0x70a398c0a000  DemoPayload  True          True           ok       False        file deleted from disk
+129  dotnet   0x794907a15000  DemoPayload  n/a           True           ok       False        loaded from memory
+147  dotnet   0x0             -            True          False          -        False        generated at run time
+197  pwsh     0x7e2cb58e3000  DemoPayload  n/a           True           ok       False        loaded from memory
+```
 
-The next step is `linux.dotnet.Assemblies --no-file --dump`, which writes `DemoPayload` to disk and prints its SHA256. In the validation run, that hash was identical to the hash of the original file in every case.
+Read the first row from left to right. Process 93 has an assembly called `DemoPayload` at the address in `Base`. The runtime's own list includes it, and the loader has a record of it, so it really was loaded and is not a stray copy of some bytes. Its headers are intact. But `Mapped file` is `False`: the operating system has no file behind that memory. The finding is that it was loaded from memory.
 
-Then `linux.dotnet.Inspect` reads the assembly's metadata. For `DemoPayload` the engine reports these rows:
+Process 111 is a different case. It loaded the assembly from a file, and the file was then deleted.
 
-| Category | Value |
-|---|---|
-| Indicator | `https://c2.example.invalid/tasks` |
-| Native import | `kernel32.dll!GetTickCount64` |
-| Native import | `user32.dll!MessageBoxW` |
-| Network | `System.Net.Http.HttpClient..ctor` |
-| Method | `Demo.Payload::GetTickCount64` |
-| Method | `Demo.Payload::MessageBoxW` |
-| Method | `Demo.Payload::Run` |
-| Method | `Demo.Payload::Client` |
-| String | `ran:https://c2.example.invalid/tasks` |
+Processes 129 and 197 run .NET 8 and .NET 9, where the runtime's list cannot be read, so that column says `n/a`. The loader's record alone is enough to find the assembly.
 
-So before opening a decompiler, the analyst already knows the assembly holds a URL, calls into two native Windows libraries, and creates an HTTP client. `DemoPayload` is harmless: it declares these things so that tools have something to find, and never uses them. Its source is in [`demo/linux/apps/payload`](demo/linux/apps/payload/Payload.cs).
+Process 147 is a clean web app. Its one row is code the app generated for itself at run time, which is normal. The other four clean processes print nothing, because `Xview` only shows assemblies that have a finding.
+
+**Step 3: `Assemblies`.** Get the files and their hashes.
+
+```text
+$ vol -p plugins -s sample/symbols -o recovered -f sample/sample.elf linux.dotnet.Assemblies --no-file --dump
+PID  Process  Base            Size  Kind          Name         Version  MVID                                  Path              Missing  SHA256                                                            File output
+93   dotnet   0x77786d241000  4096  Memory-only   DemoPayload  1.2.3.0  aed54f99-490e-4305-a054-7761cba2e6e3  -                 0        05591692b24016d8281256efb7c7bd45dc7771729b0d41317895d010e828b058  dotnet.93.0x77786d241000.dll
+102  dotnet   0x7545d97cf000  4096  Memory-only   DemoPayload  1.2.3.0  aed54f99-490e-4305-a054-7761cba2e6e3  -                 0        05591692b24016d8281256efb7c7bd45dc7771729b0d41317895d010e828b058  dotnet.102.0x7545d97cf000.dll
+111  dotnet   0x70a398c0a000  4096  Deleted file  DemoPayload  1.2.3.0  aed54f99-490e-4305-a054-7761cba2e6e3  /tmp/Dropped.dll  0        05591692b24016d8281256efb7c7bd45dc7771729b0d41317895d010e828b058  dotnet.111.0x70a398c0a000.dll
+129  dotnet   0x794907a15000  4096  Memory-only   DemoPayload  1.2.3.0  70596c48-bd7d-4c6c-a9ad-39e31e31a7de  -                 0        e44dac3fc586872683f3200e9001f7836092ff4c2288ef6fe60f0d0823e8fa28  dotnet.129.0x794907a15000.dll
+197  pwsh     0x7e2cb58e3000  4096  Memory-only   DemoPayload  1.2.3.0  70596c48-bd7d-4c6c-a9ad-39e31e31a7de  -                 0        e44dac3fc586872683f3200e9001f7836092ff4c2288ef6fe60f0d0823e8fa28  dotnet.197.0x7e2cb58e3000.dll
+```
+
+Five assemblies are written to the `recovered` directory. `Missing` is `0` for all of them, so each one is complete.
+
+There are two different hashes because the guest holds two builds of `DemoPayload`, one for .NET 10 and one for .NET 8. The `MVID` column tells the builds apart in the same way. Each hash is identical to the one the process itself printed for the original file before the capture, so the recovered files are exact copies.
+
+For process 111 the `Path` column also shows where the deleted file had been: `/tmp/Dropped.dll`.
+
+**Step 4: `Inspect`.** What can the assembly do?
+
+```text
+$ vol -p plugins -s sample/symbols -f sample/sample.elf linux.dotnet.Inspect --pid 93
+PID  Process  Base            Assembly     Category       Value
+93   dotnet   0x77786d241000  DemoPayload  Indicator      https://c2.example.invalid/tasks
+93   dotnet   0x77786d241000  DemoPayload  Native import  kernel32.dll!GetTickCount64
+93   dotnet   0x77786d241000  DemoPayload  Native import  user32.dll!MessageBoxW
+93   dotnet   0x77786d241000  DemoPayload  Network        System.Net.Http.HttpClient..ctor
+93   dotnet   0x77786d241000  DemoPayload  Method         Demo.Payload::GetTickCount64
+93   dotnet   0x77786d241000  DemoPayload  Method         Demo.Payload::MessageBoxW
+93   dotnet   0x77786d241000  DemoPayload  Method         Demo.Payload::Run
+93   dotnet   0x77786d241000  DemoPayload  Method         Demo.Payload::Client
+93   dotnet   0x77786d241000  DemoPayload  String         ran:https://c2.example.invalid/tasks
+```
+
+So before opening a decompiler, the analyst already knows the assembly holds a URL, declares functions from two native Windows libraries, and creates an HTTP client. `DemoPayload` is harmless: it declares these things so that tools have something to find, and never uses them. Its source is in [`demo/linux/apps/payload`](demo/linux/apps/payload/Payload.cs).
+
+On the same image, `linux.malware.malfind` prints no rows.
 
 ## Reading the output
 
@@ -286,6 +333,8 @@ Full results and method are in [docs/VALIDATION.md](docs/VALIDATION.md). This is
 
 **Windows runtimes.** Microsoft's Windows builds of .NET 10 (64-bit and 32-bit) and .NET 8 (32-bit) were run under Wine and read from the live process. The assembly loaded from bytes was found each time, with a matching hash. This tests the runtime structures on Windows builds. It does not test the Windows plugin front end.
 
+**Reproduced from scratch.** The Linux image can be rebuilt with one command, `sh demo/linux/build.sh sample`. On 25 December 2026 it was rebuilt that way from scratch, on macOS with QEMU emulating the guest. The ground-truth comparison, the three tampering cases and the `malfind` comparison all gave the same results as above.
+
 **What has not been tested.** The plugins have not yet been run on a real Windows memory image, and .NET Framework support is written but unproven.
 
 | Runtime | Linux image | Windows runtime under Wine | Windows image |
@@ -314,7 +363,7 @@ Three more scripts work on real data:
 
 To build a memory sample:
 
-- **Linux:** [`demo/linux`](demo/linux) holds the demo apps, the `init` script that starts the ten processes, and [`capture.py`](demo/linux/capture.py), which boots the disk image under QEMU and saves the RAM.
+- **Linux:** `sh demo/linux/build.sh sample` builds the guest, boots it under QEMU, saves the RAM and makes the kernel symbol table. It needs only Docker. [`demo/linux/README.md`](demo/linux/README.md) explains what it does and shows the expected output.
 - **Windows:** [`demo/windows/README.md`](demo/windows/README.md) gives the steps for a VM, covering .NET Framework in 64-bit and 32-bit, and .NET 10.
 
 ## Limits
@@ -363,7 +412,7 @@ The contest judges entries on creativity, usefulness, effort, completeness, subm
 |---|---|
 | Source code | [`plugins`](plugins), with tests in [`tests`](tests) |
 | Description of how it is used | [docs/USAGE.md](docs/USAGE.md), with a summary in [Installing and running](#installing-and-running), [A worked example](#a-worked-example) and [Reading the output](#reading-the-output) |
-| Memory sample | Built with the scripts in [`demo`](demo). Memory images are large, so they are not stored in this repository |
+| Memory sample | Built with one command by [`demo/linux/build.sh`](demo/linux/README.md), together with its ground truth and symbol table. Memory images are large, so they are not stored in this repository |
 | Write-up on motivation | This section |
 
 ## Repository layout

@@ -62,7 +62,11 @@ dwarf2json linux --elf vmlinux > symbols/linux-6.8.0-31-generic.json
 vol -p plugins -s symbols -f sample.elf linux.dotnet.Info
 ```
 
-If `linux.pslist` works on your image, these plugins have what they need.
+Volatility also reads compressed tables, so a `.json.xz` file works as well. If `linux.pslist` works on your image, these plugins have what they need.
+
+### A sample to practise on
+
+If you have no image to hand, `sh demo/linux/build.sh sample` builds one with ten .NET processes, five of which hold a hidden assembly. It needs only Docker. See [demo/linux/README.md](../demo/linux/README.md). The examples in this guide come from that image.
 
 ## The order to run things in
 
@@ -96,6 +100,19 @@ vol -p plugins -f memory.raw windows.dotnet.Info
 
 **What to look for.** Any process where `No file` is not zero. A process that should not be running .NET at all is also worth a look.
 
+Example, from the Linux test image:
+
+```text
+PID  Process  Runtime                                                             Version          Method                         Assemblies  No file
+93   dotnet   /usr/lib/dotnet/shared/Microsoft.NETCore.App/10.0.16/libcoreclr.so  10.0.1626.57010  runtime list + loader records  11          1
+120  dotnet   /usr/lib/dotnet/shared/Microsoft.NETCore.App/10.0.16/libcoreclr.so  10.0.1626.57010  runtime list + loader records  10          0
+129  dotnet   /usr/lib/dotnet/shared/Microsoft.NETCore.App/8.0.34/libcoreclr.so   8.0.3426.52217   loader records                 11          1
+197  pwsh     /opt/pwsh75/libcoreclr.so                                           9.0.2226.52218   loader records                 60          1
+217  pwsh     /opt/pwsh74/libcoreclr.so                                           8.0.3326.52219   loader records                 56          0
+```
+
+These are five of the image's ten rows. Processes 93, 129 and 197 each hold one assembly without a file. Processes 120 and 217 are clean.
+
 **About `Method`.** On .NET 10 the plugin can read the runtime's own list of assemblies as well as the loader's records, which lets `Xview` report assemblies that were unlinked from that list. On earlier versions it uses the loader's records alone. Both methods find assemblies loaded from memory.
 
 ## Xview
@@ -126,8 +143,21 @@ Example, from the Linux test image:
 
 ```text
 PID  Process  Base            Name         Runtime list  Loader record  Headers  Mapped file  Finding
-94   dotnet   0x7e5705c7e000  DemoPayload  True          True           ok       False        loaded from memory
-112  dotnet   0x76a2f367f000  DemoPayload  True          True           ok       False        file deleted from disk
+93   dotnet   0x77786d241000  DemoPayload  True          True           ok       False        loaded from memory
+102  dotnet   0x7545d97cf000  DemoPayload  True          True           ok       False        loaded from memory
+111  dotnet   0x70a398c0a000  DemoPayload  True          True           ok       False        file deleted from disk
+129  dotnet   0x794907a15000  DemoPayload  n/a           True           ok       False        loaded from memory
+147  dotnet   0x0             -            True          False          -        False        generated at run time
+197  pwsh     0x7e2cb58e3000  DemoPayload  n/a           True           ok       False        loaded from memory
+```
+
+Three of those processes after an attacker-style edit of the image, made with [`tests/tamper.py`](../tests/tamper.py):
+
+```text
+PID  Process  Base            Name         Runtime list  Loader record  Headers  Mapped file  Finding
+93   dotnet   0x77786d241000  DemoPayload  True          True           wiped    False        MZ/PE wiped, loaded from memory
+102  dotnet   0x7545d97cf000  DemoPayload  False         True           ok       False        not in runtime list, loaded from memory
+129  dotnet   0x794907a15000  DemoPayload  n/a           True           wiped    False        MZ/PE/metadata wiped, loaded from memory
 ```
 
 | Finding | Meaning | What to do next |
@@ -143,6 +173,14 @@ PID  Process  Base            Name         Runtime list  Loader record  Headers 
 A finding can combine several of these, separated by commas.
 
 **About `--unreferenced`.** This is the only mode that searches memory for images directly, so it is the only one that can show a payload that was downloaded but not yet loaded. It also finds harmless things, such as an assembly a program read into a buffer to inspect.
+
+Example. Process 120 in the test image reads the payload's bytes from disk but never loads them:
+
+```text
+$ vol -p plugins -s sample/symbols -f sample/sample.elf linux.dotnet.Xview --unreferenced --pid 120
+PID  Process  Base            Name  Runtime list  Loader record  Headers  Mapped file  Finding
+120  dotnet   0x760cd2009730  -     False         False          ok       False        copy in memory, never loaded
+```
 
 ## Assemblies
 
@@ -169,7 +207,18 @@ vol -p plugins -o recovered -f memory.raw windows.dotnet.Assemblies --no-file --
 | `SHA256` | Hash of the recovered assembly |
 | `File output` | Name of the saved file, or `Disabled` without `--dump` |
 
-Saved files are named `dotnet.<pid>.<base>.dll`, for example `dotnet.94.0x7e5705c7e000.dll`. They go to the directory given with `-o`, or the current directory.
+Example, from the Linux test image. The table is wide, so scroll sideways:
+
+```text
+PID  Process  Base            Size  Kind          Name         Version  MVID                                  Path              Missing  SHA256                                                            File output
+93   dotnet   0x77786d241000  4096  Memory-only   DemoPayload  1.2.3.0  aed54f99-490e-4305-a054-7761cba2e6e3  -                 0        05591692b24016d8281256efb7c7bd45dc7771729b0d41317895d010e828b058  dotnet.93.0x77786d241000.dll
+111  dotnet   0x70a398c0a000  4096  Deleted file  DemoPayload  1.2.3.0  aed54f99-490e-4305-a054-7761cba2e6e3  /tmp/Dropped.dll  0        05591692b24016d8281256efb7c7bd45dc7771729b0d41317895d010e828b058  dotnet.111.0x70a398c0a000.dll
+129  dotnet   0x794907a15000  4096  Memory-only   DemoPayload  1.2.3.0  70596c48-bd7d-4c6c-a9ad-39e31e31a7de  -                 0        e44dac3fc586872683f3200e9001f7836092ff4c2288ef6fe60f0d0823e8fa28  dotnet.129.0x794907a15000.dll
+```
+
+These are three of the image's five rows.
+
+Saved files are named `dotnet.<pid>.<base>.dll`, for example `dotnet.93.0x77786d241000.dll`. They go to the directory given with `-o`, or the current directory.
 
 Only assemblies without a file are read and hashed. For an assembly with `Kind` of `File`, the metadata and hash columns show `-`. Take that assembly from the disk image using its `Path`.
 
@@ -204,16 +253,21 @@ Each row gives the assembly's base and name, a `Category`, and a `Value`. Rows c
 | `String` | A string constant from the assembly's code |
 | `Error` | The metadata could not be read |
 
-Example rows for the harmless demo assembly used in testing:
+Example, for the harmless demo assembly in the Linux test image:
 
-| Category | Value |
-|---|---|
-| Indicator | `https://c2.example.invalid/tasks` |
-| Native import | `kernel32.dll!GetTickCount64` |
-| Native import | `user32.dll!MessageBoxW` |
-| Network | `System.Net.Http.HttpClient..ctor` |
-| Method | `Demo.Payload::Run` |
-| String | `ran:https://c2.example.invalid/tasks` |
+```text
+$ vol -p plugins -s sample/symbols -f sample/sample.elf linux.dotnet.Inspect --pid 93
+PID  Process  Base            Assembly     Category       Value
+93   dotnet   0x77786d241000  DemoPayload  Indicator      https://c2.example.invalid/tasks
+93   dotnet   0x77786d241000  DemoPayload  Native import  kernel32.dll!GetTickCount64
+93   dotnet   0x77786d241000  DemoPayload  Native import  user32.dll!MessageBoxW
+93   dotnet   0x77786d241000  DemoPayload  Network        System.Net.Http.HttpClient..ctor
+93   dotnet   0x77786d241000  DemoPayload  Method         Demo.Payload::GetTickCount64
+93   dotnet   0x77786d241000  DemoPayload  Method         Demo.Payload::MessageBoxW
+93   dotnet   0x77786d241000  DemoPayload  Method         Demo.Payload::Run
+93   dotnet   0x77786d241000  DemoPayload  Method         Demo.Payload::Client
+93   dotnet   0x77786d241000  DemoPayload  String         ran:https://c2.example.invalid/tasks
+```
 
 These rows are facts about the assembly and not a verdict. A reference to `System.Net` means the code can use the network, not that it did.
 
@@ -236,7 +290,7 @@ In JSON, each row is an object keyed by the column names above, so `SHA256`, `Ki
 1. **Confirm the file.** The hash of the saved file should equal the `SHA256` column:
 
    ```bash
-   shasum -a 256 recovered/dotnet.94.0x7e5705c7e000.dll
+   shasum -a 256 recovered/dotnet.93.0x77786d241000.dll
    ```
 
 2. **Check `Missing`.** If it is zero, the file is byte-for-byte what was loaded, and its hash will match the original wherever that still exists. If it is not zero, some pages were not in the image. The file may still open, but the hash is of an incomplete copy.
