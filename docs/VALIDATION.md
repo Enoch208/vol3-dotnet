@@ -1,6 +1,6 @@
 # Validation
 
-Sections 1 to 4 are from 24 December 2026, using Volatility 3 2.28.2. Section 5 repeats the Linux tests on an image rebuilt from scratch the next day. The ground-truth run was repeated on the development version (2.29.0, commit `d65e75a`) and gave the same passes.
+Sections 1 to 4 are from 24 December 2026, using Volatility 3 2.28.2. Section 5 repeats the Linux tests on an image rebuilt from scratch the next day, and section 6 is a real Windows 11 PC captured that same day. The ground-truth run was repeated on the development version (2.29.0, commit `d65e75a`) and gave the same passes.
 
 ## 1. Ground truth on a Linux image
 
@@ -87,9 +87,43 @@ This image is published as a [release](https://github.com/Enoch208/vol3-dotnet/r
 
 The exact commands and the full output are in [demo/linux/README.md](../demo/linux/README.md).
 
-## 6. Still to do
+## 6. A real Windows 11 PC
 
-- [ ] Windows 10 or 11 image: .NET 10
-- [ ] Windows image: .NET Framework 4.8, using Windows PowerShell 5.1
-- [ ] Windows image: clean desktop, to count false alarms
-- [ ] Windows image: 32-bit process
+On 25 December 2026 the RAM of a Windows 11 PC in everyday use was captured with WinPmem (`winpmem_mini_x64_rc2.exe`). The PC ran build 26100, and the capture is 20,124,270,592 bytes. Before the capture, `demo/windows/target.ps1` was started in three versions of PowerShell. Each one compiled a small assembly, loaded it from bytes, deleted the file, and printed the SHA256.
+
+| PID | Process | Runtime | Without a file | Hash |
+|---|---|---|---|---|
+| 20588 | Windows PowerShell, 64-bit | .NET Framework 4.8 | 1 of 1 | Match |
+| 28144 | Windows PowerShell, 32-bit | .NET Framework 4.8 | 1 of 1 | Match |
+| 26844 | PowerShell 7.6 | .NET 10.0.16 | 1 of 1 | Match |
+
+`windows.dotnet.Inspect` listed the URL, methods and strings of all three. `windows.malware.malfind` returned 408 rows for the three processes, and none of them covered a planted assembly.
+
+**Faults found and fixed.** This was the first run on a Windows image, and it showed two faults.
+
+- **Paged-out file names.** Windows had paged out the names of many mapped files, and the plugin took a missing name to mean a missing file. It now asks the kernel whether a file object is attached.
+- **Empty version record.** `clr.dll` holds an empty version record ahead of the real one, so the version was shown as `0.0.0.0`. Empty records are now skipped.
+
+| All 24 .NET processes, 820 assemblies | Before | After |
+|---|---|---|
+| Rows from `Xview` | 237 | 10 |
+| Planted assemblies among them | 3 | 3 |
+| Other rows | 234 | 7 |
+
+The seven other rows belong to one third-party service. The kernel has no file for that memory, so the finding is correct, but the contents were paged out and could not be identified.
+
+**What this run does not show.**
+
+- **The runtime's own list.** The data contract descriptor in `coreclr.dll` was on a page that was not in the capture for PID 26844, and all 24 processes were read from loader records alone.
+- **Full assembly lists.** The script prints how many assemblies were loaded, not which ones. It printed 23, 22 and 75, and the plugin found 24, 21 and 80. The difference has not been explained.
+- **Tampering.** The tampering tests were not run on this capture.
+
+The capture holds personal data, so it is not published. The Linux tests in section 5 were repeated after the fixes and gave the same results: 10 of 10 processes pass, and the `Xview` output is identical.
+
+## 7. Still to do
+
+- [ ] Windows image: .NET 8 and .NET 9
+- [ ] Windows image: .NET 10 with the runtime's list in memory
+- [ ] Windows image: the tampering tests
+- [ ] Windows image: compare the full list of assemblies by name
+- [ ] Windows image from a clean VM, which can be published

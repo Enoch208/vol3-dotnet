@@ -190,7 +190,7 @@ One row per assembly.
 | `Base`, `Size` | Where the assembly's image sits in the process, and how large it is |
 | `Kind` | `File`, `Deleted file`, `Memory-only`, `Private copy` or `Dynamic`. Explained under [Findings](#findings) |
 | `Name`, `Version`, `MVID` | Read from the assembly's own metadata. The MVID is a GUID the compiler gives each build, so it identifies a build even if the file is renamed |
-| `Path` | The path the runtime or the operating system reports, if any |
+| `Path` | The path the runtime or the operating system reports, if any. `(name not in memory)` means a file is mapped there but its name was paged out |
 | `Missing` | Bytes that were not in the memory image, usually because they were paged out. If this is not zero, the hash will not match the original file |
 | `SHA256` | Hash of the recovered assembly |
 | `File output` | Name of the saved file when `--dump` is used |
@@ -243,6 +243,8 @@ The analysis has six steps. The first is specific to the operating system. The r
 ### Step 1: find the .NET processes
 
 For each process, the plugin reads the list of memory regions that the operating system keeps: VADs on Windows, VMAs on Linux. A process is treated as a .NET process when one of its regions is mapped from a runtime module: `coreclr.dll` or `libcoreclr.so` for modern .NET, `clr.dll` or `mscorwks.dll` for .NET Framework.
+
+Windows often pages out the name of a mapped file while the mapping itself stays in memory. A missing name does not mean a missing file, so the plugin asks the kernel whether a file object is attached to the region. If one is, the region counts as backed by a file, and the name is taken from the process's module list when it is there.
 
 The address of that module also gives the pointer size. A 64-bit process loads its runtime above 4 GiB and a 32-bit process cannot, so 32-bit processes on a 64-bit system are handled without extra information.
 
@@ -331,22 +333,32 @@ Full results and method are in [docs/VALIDATION.md](docs/VALIDATION.md). This is
 
 **Against a signature search.** In three processes that each held one assembly without a file, a search for `BSJB` returned 26, 28 and 171 hits. The plugin reported one assembly in each.
 
-**Windows runtimes.** Microsoft's Windows builds of .NET 10 (64-bit and 32-bit) and .NET 8 (32-bit) were run under Wine and read from the live process. The assembly loaded from bytes was found each time, with a matching hash. This tests the runtime structures on Windows builds. It does not test the Windows plugin front end.
+**Windows runtimes.** Microsoft's Windows builds of .NET 10 (64-bit and 32-bit) and .NET 8 (32-bit) were run under Wine and read from the live process. The assembly loaded from bytes was found each time, with a matching hash. This tests the runtime structures on Windows builds.
+
+**On a real Windows 11 PC.** The RAM of a PC in everyday use (build 26100) was captured with WinPmem while three PowerShell processes each held one assembly loaded from bytes.
+
+| Process | Runtime | Without a file | Hash |
+|---|---|---|---|
+| Windows PowerShell, 64-bit | .NET Framework 4.8 | 1 of 1 | Match |
+| Windows PowerShell, 32-bit | .NET Framework 4.8 | 1 of 1 | Match |
+| PowerShell 7.6 | .NET 10.0.16 | 1 of 1 | Match |
+
+The first run also showed a fault that no test image had: 234 ordinary Windows assemblies across the PC were reported as `loaded from memory`, because their file names had been paged out. After the fix described in step 1, `Xview` reported 10 of the 820 assemblies in 24 .NET processes: the three planted ones, and seven in one third-party service that do have no file behind them. The capture holds personal data, so it is not published.
 
 **Reproduced from scratch.** The Linux image is [published as a release](https://github.com/Enoch208/vol3-dotnet/releases/tag/linux-sample-1), with its symbol table, ground truth and checksums. It can also be rebuilt with one command, `sh demo/linux/build.sh sample`. On 25 December 2026 it was rebuilt that way from scratch, on macOS with QEMU emulating the guest. The ground-truth comparison, the three tampering cases and the `malfind` comparison all gave the same results as above.
 
-**What has not been tested.** The plugins have not yet been run on a real Windows memory image, and .NET Framework support is written but unproven.
+**What has not been tested.** On Windows images, .NET 8 and 9, the tampering cases and the runtime's own list have not been tested. In the Windows capture the page that leads to that list was paged out, so the .NET 10 result there comes from loader records alone.
 
 | Runtime | Linux image | Windows runtime under Wine | Windows image |
 |---|---|---|---|
-| .NET 10 | Pass | Pass, 64-bit and 32-bit | Not tested yet |
+| .NET 10 | Pass | Pass, 64-bit and 32-bit | Pass, 64-bit, loader records only |
 | .NET 9 | Pass | Not tested | Not tested yet |
 | .NET 8 | Pass | Pass, 32-bit | Not tested yet |
-| .NET Framework 4.x | n/a | n/a | Not tested yet |
+| .NET Framework 4.8 | n/a | n/a | Pass, 64-bit and 32-bit |
 
 ### Running the tests yourself
 
-The unit tests need no memory image. They build a fake process around the `DemoPayload` fixture and check record finding, 32-bit and 64-bit layouts, deleted files, wiped headers, missing pages, the capability summary, and tolerance of corrupt metadata.
+The unit tests need no memory image. They build a fake process around the `DemoPayload` fixture and check record finding, 32-bit and 64-bit layouts, deleted files, paged-out file names, wiped headers, missing pages, the capability summary, and tolerance of corrupt metadata.
 
 ```bash
 pip install volatility3 pytest
@@ -364,14 +376,14 @@ Three more scripts work on real data:
 To build a memory sample:
 
 - **Linux:** download the [published sample](https://github.com/Enoch208/vol3-dotnet/releases/tag/linux-sample-1), or build your own: `sh demo/linux/build.sh sample` builds the guest, boots it under QEMU, saves the RAM and makes the kernel symbol table. It needs only Docker. [`demo/linux/README.md`](demo/linux/README.md) explains what it does and shows the expected output.
-- **Windows:** [`demo/windows/README.md`](demo/windows/README.md) gives the steps for a VM, covering .NET Framework in 64-bit and 32-bit, and .NET 10.
+- **Windows:** [`demo/windows/README.md`](demo/windows/README.md) gives the steps for a PC or a VM, covering .NET Framework in 64-bit and 32-bit, and .NET 10.
 
 ## Limits
 
 - Single-file apps that build the runtime into their own executable are not detected yet, because step 1 looks for a separate runtime module.
 - Memory that was paged out cannot be recovered. The `Missing` column gives the number of absent bytes, and the hash will not match the original.
 - An attacker with code in the process can forge or destroy loader records, as with any structure held in the process's own memory.
-- `not in runtime list` needs the runtime's list, so it is only available on .NET 10.
+- `not in runtime list` needs the runtime's list, so it is only available on .NET 10, and only when the pages that hold the list are in the image.
 - `file deleted from disk` is reported on Linux images only.
 - The kernel in the image must be 64-bit Intel.
 
@@ -403,7 +415,7 @@ The contest judges entries on creativity, usefulness, effort, completeness, subm
 | Creativity | Two sources that need no per-version offset tables: the runtime's own data contract descriptor, and loader records found by letting their fields validate each other. Comparing them with the operating system's view turns a noisy search into a cross-view |
 | Usefulness | It answers a question that Volatility 3 could not answer: what did this .NET process load that is not on disk? The output is something an analyst can act on: a hash, a file to decompile, and a list of indicators |
 | Effort | A shared analysis engine, a tolerant ECMA-335 metadata reader, Windows and Linux front ends, and a test image built for the purpose with recorded ground truth |
-| Completeness | Four plugins on two operating systems, 32-bit and 64-bit, unit tests, validation against ground truth, tampering tests, and documented limits. The open item is a run on a real Windows image |
+| Completeness | Four plugins on two operating systems, 32-bit and 64-bit, unit tests, validation against ground truth, tampering tests, a run on a real Windows 11 PC, and documented limits |
 | Clarity of documentation | This README explains the problem, the output and the method. [docs/USAGE.md](docs/USAGE.md) is the reference for running the plugins, [docs/VALIDATION.md](docs/VALIDATION.md) gives the evidence, and [`demo`](demo) lets anyone reproduce it |
 
 ### What the entry contains

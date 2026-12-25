@@ -93,7 +93,7 @@ vol -p plugins -f memory.raw windows.dotnet.Info
 |---|---|
 | `PID`, `Process` | The process |
 | `Runtime` | Path of the .NET runtime module the process loaded |
-| `Version` | Runtime version, read from that module in memory |
+| `Version` | Runtime version, read from that module in memory. `-` when that page was paged out |
 | `Method` | `runtime list + loader records`, or `loader records` alone |
 | `Assemblies` | Number of assemblies found |
 | `No file` | Number of those that no file accounts for |
@@ -202,7 +202,7 @@ vol -p plugins -o recovered -f memory.raw windows.dotnet.Assemblies --no-file --
 | `Kind` | `File`, `Deleted file`, `Memory-only`, `Private copy` or `Dynamic` |
 | `Name`, `Version` | From the assembly's metadata |
 | `MVID` | A GUID the compiler gives each build. It stays the same if the file is renamed, so it links copies of one build across machines |
-| `Path` | The path the runtime or the operating system reports, or `-` |
+| `Path` | The path the runtime or the operating system reports, or `-`. `(name not in memory)` means a file is mapped there but its name was paged out |
 | `Missing` | Bytes that were absent from the memory image |
 | `SHA256` | Hash of the recovered assembly |
 | `File output` | Name of the saved file, or `Disabled` without `--dump` |
@@ -311,13 +311,16 @@ No process has a .NET runtime module mapped. Check three things. First, that `wi
 That is the clean result. `Xview` only prints assemblies with a finding. Use `--all` to see every assembly.
 
 **`Method` says `loader records` and `Runtime list` says `n/a`.**
-Expected before .NET 10. Assemblies loaded from memory are still found. The one finding you lose is `not in runtime list`.
+Expected before .NET 10. It also happens on .NET 10 when the page that leads to the runtime's list was paged out, as it was in this project's Windows test. Assemblies loaded from memory are still found. The one finding you lose is `not in runtime list`.
 
 **`Missing` is not zero, `Headers` says `partial`, or the hash does not match a known file.**
 Part of the assembly was paged out when the image was taken, and a memory image does not contain those pages. If you also have the page file or swap, Volatility may be able to use it. See its `--single-swap-locations` option.
 
 **An assembly I expected to be flagged shows as `File`.**
 It was loaded from a file that still existed when the image was taken, so the operating system accounts for it. Take the file from the disk image.
+
+**Many `copy in memory, never loaded` rows.**
+`--unreferenced` lists every .NET image the process holds as data. A PowerShell 7 process that had just compiled a class with `Add-Type` gave 171 rows. Use the option on one process at a time.
 
 **Many `generated at run time` rows.**
 Normal for most real applications. They are listed because they have no image to compare, not because they are suspicious.
