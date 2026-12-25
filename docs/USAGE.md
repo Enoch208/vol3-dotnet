@@ -66,7 +66,7 @@ Volatility also reads compressed tables, so a `.json.xz` file works as well. If 
 
 ### A sample to practise on
 
-If you have no image to hand, `sh demo/linux/build.sh sample` builds one with ten .NET processes, five of which hold a hidden assembly. It needs only Docker. See [demo/linux/README.md](../demo/linux/README.md). The examples in this guide come from that image.
+If you have no image to hand, download the project's [Linux sample](https://github.com/Enoch208/vol3-dotnet/releases/tag/linux-sample-1) (168 MB). It holds ten .NET processes, five of which hold a hidden assembly, and the examples in this guide come from it. [demo/linux/README.md](../demo/linux/README.md) has the download commands, and a one-command build if you would rather make your own.
 
 ## The order to run things in
 

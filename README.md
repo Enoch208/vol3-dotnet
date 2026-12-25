@@ -85,7 +85,7 @@ The [usage guide](docs/USAGE.md) goes further: symbol tables for Linux images, e
 
 ## A worked example
 
-The test image for this project is a Linux VM running ten .NET processes. Five of them loaded a small, harmless assembly called `DemoPayload` in the ways an attacker would. The other five are clean. You can build the same image with one command: see [`demo/linux`](demo/linux/README.md). All output below is from that image.
+The test image for this project is a Linux VM running ten .NET processes. Five of them loaded a small, harmless assembly called `DemoPayload` in the ways an attacker would. The other five are clean. You can [download the image](https://github.com/Enoch208/vol3-dotnet/releases/tag/linux-sample-1) (168 MB), or build your own with one command as [`demo/linux`](demo/linux/README.md) describes. All output below is from the downloadable image.
 
 **Step 1: `Info`.** Which processes run .NET, and where should we look?
 
@@ -333,7 +333,7 @@ Full results and method are in [docs/VALIDATION.md](docs/VALIDATION.md). This is
 
 **Windows runtimes.** Microsoft's Windows builds of .NET 10 (64-bit and 32-bit) and .NET 8 (32-bit) were run under Wine and read from the live process. The assembly loaded from bytes was found each time, with a matching hash. This tests the runtime structures on Windows builds. It does not test the Windows plugin front end.
 
-**Reproduced from scratch.** The Linux image can be rebuilt with one command, `sh demo/linux/build.sh sample`. On 25 December 2026 it was rebuilt that way from scratch, on macOS with QEMU emulating the guest. The ground-truth comparison, the three tampering cases and the `malfind` comparison all gave the same results as above.
+**Reproduced from scratch.** The Linux image is [published as a release](https://github.com/Enoch208/vol3-dotnet/releases/tag/linux-sample-1), with its symbol table, ground truth and checksums. It can also be rebuilt with one command, `sh demo/linux/build.sh sample`. On 25 December 2026 it was rebuilt that way from scratch, on macOS with QEMU emulating the guest. The ground-truth comparison, the three tampering cases and the `malfind` comparison all gave the same results as above.
 
 **What has not been tested.** The plugins have not yet been run on a real Windows memory image, and .NET Framework support is written but unproven.
 
@@ -363,7 +363,7 @@ Three more scripts work on real data:
 
 To build a memory sample:
 
-- **Linux:** `sh demo/linux/build.sh sample` builds the guest, boots it under QEMU, saves the RAM and makes the kernel symbol table. It needs only Docker. [`demo/linux/README.md`](demo/linux/README.md) explains what it does and shows the expected output.
+- **Linux:** download the [published sample](https://github.com/Enoch208/vol3-dotnet/releases/tag/linux-sample-1), or build your own: `sh demo/linux/build.sh sample` builds the guest, boots it under QEMU, saves the RAM and makes the kernel symbol table. It needs only Docker. [`demo/linux/README.md`](demo/linux/README.md) explains what it does and shows the expected output.
 - **Windows:** [`demo/windows/README.md`](demo/windows/README.md) gives the steps for a VM, covering .NET Framework in 64-bit and 32-bit, and .NET 10.
 
 ## Limits
@@ -412,7 +412,7 @@ The contest judges entries on creativity, usefulness, effort, completeness, subm
 |---|---|
 | Source code | [`plugins`](plugins), with tests in [`tests`](tests) |
 | Description of how it is used | [docs/USAGE.md](docs/USAGE.md), with a summary in [Installing and running](#installing-and-running), [A worked example](#a-worked-example) and [Reading the output](#reading-the-output) |
-| Memory sample | Built with one command by [`demo/linux/build.sh`](demo/linux/README.md), together with its ground truth and symbol table. Memory images are large, so they are not stored in this repository |
+| Memory sample | The [Linux sample release](https://github.com/Enoch208/vol3-dotnet/releases/tag/linux-sample-1): the image, its symbol table, its ground truth and checksums. [`demo/linux/build.sh`](demo/linux/README.md) rebuilds it with one command |
 | Write-up on motivation | This section |
 
 ## Repository layout

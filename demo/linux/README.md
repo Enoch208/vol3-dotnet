@@ -10,6 +10,22 @@ sh demo/linux/build.sh sample
 
 The only requirement is Docker. Nothing else is installed on your machine.
 
+## Download it instead
+
+The image built on 25 December 2026 is published as a [release](https://github.com/Enoch208/vol3-dotnet/releases/tag/linux-sample-1), with its symbol table, ground truth and checksums. From the root of this repository:
+
+```bash
+mkdir sample && cd sample
+base=https://github.com/Enoch208/vol3-dotnet/releases/download/linux-sample-1
+curl -LO $base/sample.elf.gz -LO $base/sample.elf.serial -LO $base/ubuntu-6.8.0-31-generic.json.xz -LO $base/SHA256SUMS
+gunzip -k sample.elf.gz
+shasum -a 256 -c SHA256SUMS
+mkdir -p symbols/linux && mv ubuntu-6.8.0-31-generic.json.xz symbols/linux/
+cd ..
+```
+
+Every line of the checksum step should end in `OK`. On Linux, `sha256sum -c SHA256SUMS` does the same. This gives you the same `sample` directory that `build.sh` makes, and the output shown below is from this exact image.
+
 ## What you get
 
 | File | What it is |
@@ -84,7 +100,7 @@ PID  Process  Base            Name         Runtime list  Loader record  Headers 
 197  pwsh     0x7e2cb58e3000  DemoPayload  n/a           True           ok       False        loaded from memory
 ```
 
-This output is from a build made on 25 December 2026. Process IDs and addresses change a little from one build to the next. The findings should not.
+This output is from the published image. If you build your own, process IDs and addresses will differ a little. The findings should not.
 
 ## Checking against the ground truth
 

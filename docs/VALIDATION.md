@@ -83,6 +83,8 @@ Process IDs differ slightly from section 1 because the guest was built separatel
 
 The signature-search counts in section 3 and the Wine runs in section 4 were not repeated.
 
+This image is published as a [release](https://github.com/Enoch208/vol3-dotnet/releases/tag/linux-sample-1), with its symbol table, ground truth and checksums. The SHA256 of the unpacked image is `7b2ad475e3294b2e8b759d3ce4168c328291130c33101d862dc96a1ec52564ab`. It was downloaded into a fresh clone of the repository and the ground-truth comparison passed again.
+
 The exact commands and the full output are in [demo/linux/README.md](../demo/linux/README.md).
 
 ## 6. Still to do
