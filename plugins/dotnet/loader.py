@@ -76,7 +76,7 @@ def _fits_memory(process: ProcessMemory, record: LoaderRecord) -> bool:
 
 def find_records(process: ProcessMemory, runtime_path: str) -> List[LoaderRecord]:
     """Returns one record per image base, in address order."""
-    heaps = [region for region in process.regions if region.writable and not region.file_path]
+    heaps = [region for region in process.regions if region.writable and not region.has_file]
     width = process.pointer_size
     found: Dict[int, LoaderRecord] = {}
     for address in process.scan(scanners.RegExScanner(PATTERNS[width], re.DOTALL), heaps):

@@ -49,9 +49,14 @@ class LoadedAssembly:
     def kind(self) -> str:
         if not self.base:
             return DYNAMIC
-        if self.region and self.region.file_path:
+        if self.region and self.region.has_file:
             return DELETED_FILE if self.region.file_deleted else FILE
         return PRIVATE_COPY if self.path else MEMORY_ONLY
+
+    @property
+    def name_missing(self) -> bool:
+        """True when a file accounts for the image but nothing in the capture names it."""
+        return bool(not self.path and self.region and self.region.name_missing)
 
     @property
     def mapped(self) -> bool:
@@ -90,7 +95,9 @@ class DotNetProcess:
             data = self.process.read_padded(address, 64)[0]
             if marker == WINDOWS_VERSION_MARKER:
                 minor, major, revision, build = struct.unpack_from("<4H", data, 8)
-                return f"{major}.{minor}.{build}.{revision}"
+                if major:  # .NET Framework also holds an empty record.
+                    return f"{major}.{minor}.{build}.{revision}"
+                continue
             match = LINUX_VERSION.match(data)
             if match:
                 return match.group(1).decode()
@@ -138,7 +145,7 @@ class DotNetProcess:
     def unreferenced_images(self, known: List[LoadedAssembly]) -> List[int]:
         """Valid .NET images in private memory that the loader has no record of."""
         bases = {assembly.base for assembly in known}
-        private = [region for region in self.process.regions if not region.file_path]
+        private = [region for region in self.process.regions if not region.has_file]
         return [
             address
             for address in self.process.scan(scanners.BytesScanner(b"MZ"), private)

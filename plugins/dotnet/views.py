@@ -94,10 +94,11 @@ class AssembliesView(DotNetView):
         for assembly in target.assemblies():
             if not assembly.without_file:
                 if not self.config["no-file"]:
-                    details = ("-", "-", assembly.path or "-", 0, "-", "-")
+                    image = target.image(assembly) if assembly.name_missing else None
+                    path = "(name not in memory)" if assembly.name_missing else assembly.path or "-"
                     yield format_hints.Hex(assembly.base), assembly.size, assembly.kind, display_name(
-                        assembly
-                    ), *details
+                        assembly, image
+                    ), "-", "-", path, 0, "-", "-"
                 continue
             image = target.image(assembly)
             metadata = image.metadata
@@ -146,8 +147,9 @@ class XviewView(DotNetView):
             in_list = str(bool(assembly.runtime)) if target.walkable else "n/a"
             headers = "-" if not image else "wiped" if damage else "partial" if image.missing else "ok"
             mapped = str(assembly.kind == FILE)
+            named = target.image(assembly) if assembly.name_missing else image
             yield (
-                format_hints.Hex(assembly.base), display_name(assembly, image), in_list,
+                format_hints.Hex(assembly.base), display_name(assembly, named), in_list,
                 str(bool(assembly.record)), headers, mapped, finding,
             )  # fmt: skip
         if self.config["unreferenced"]:

@@ -3,19 +3,23 @@
 import struct
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import volatility3.plugins
+import volatility3.plugins.windows
 
 ROOT = Path(__file__).resolve().parent
 volatility3.plugins.__path__.append(str(ROOT.parent / "plugins"))
+volatility3.plugins.windows.__path__.append(str(ROOT.parent / "plugins" / "windows"))
 
-from volatility3.framework import exceptions  # noqa: E402
+from volatility3.framework import exceptions, renderers  # noqa: E402
 from volatility3.plugins.dotnet import analysis, loader  # noqa: E402
 from volatility3.plugins.dotnet.capabilities import summarise  # noqa: E402
 from volatility3.plugins.dotnet.image import read_image  # noqa: E402
 from volatility3.plugins.dotnet.metadata import Metadata, MetadataError  # noqa: E402
 from volatility3.plugins.dotnet.process import ProcessMemory, Region  # noqa: E402
+from volatility3.plugins.windows.dotnet import WindowsProcesses  # noqa: E402
 
 PAYLOAD = (ROOT / "fixtures" / "DemoPayload.dll").read_bytes()
 METADATA = PAYLOAD.index(b"BSJB")
@@ -112,6 +116,65 @@ def test_recovers_assembly_with_wiped_headers(wiped, damage):
     image = target.image(assembly)
     assert image.damage == damage and image.name == "DemoPayload"
     assert "wiped" in analysis.verdict(assembly, image.damage, False)
+
+
+def test_file_with_a_paged_out_name_is_still_a_file():
+    process = make_process()
+    image = process.regions[-1]
+    process.regions[-1] = Region(image.start, image.end, image.protection, None, True, name_missing=True)
+    target = analysis.DotNetProcess.detect(process)
+    (assembly,) = target.assemblies()
+    assert assembly.kind == analysis.FILE and not assembly.without_file
+    assert analysis.verdict(assembly, [], False) == "ok"
+    assert target.unreferenced_images([]) == []
+
+
+def test_skips_empty_version_records():
+    empty = analysis.WINDOWS_VERSION_MARKER + bytes(24)
+    real = analysis.WINDOWS_VERSION_MARKER + struct.pack("<4H", 8, 4, 0, 10011) + bytes(16)
+    process = make_process()
+    process._layer.blocks[BASES[8][0]][0x200:0x240] = empty + real
+    assert analysis.DotNetProcess.detect(process).version == "4.8.10011.0"
+
+
+class FakeVad:
+    """A Windows memory region: no file, a named file, or a file whose name is paged out."""
+
+    def __init__(self, file_object=0, name=None, short=False):
+        self._name, self._short = name, short
+        area = SimpleNamespace(FilePointer=SimpleNamespace(Object=file_object))
+        self.Subsection = SimpleNamespace(ControlArea=area)
+
+    def has_member(self, name):
+        return name == "Subsection" and not self._short
+
+    def get_protection(self, _values, _names):
+        return "PAGE_EXECUTE_WRITECOPY"
+
+    def get_file_name(self):
+        return self._name or renderers.NotApplicableValue()
+
+    def get_start(self):
+        return 0x10000
+
+    def get_size(self):
+        return 0x1000
+
+
+@pytest.mark.parametrize(
+    "vad, modules, path, name_missing",
+    [
+        (FakeVad(), {}, None, False),
+        (FakeVad(short=True), {}, None, False),
+        (FakeVad(0xFFFF8001, r"\Windows\a.dll"), {}, r"\Windows\a.dll", False),
+        (FakeVad(0xFFFF8001), {}, None, True),
+        (FakeVad(0xFFFF8001), {0x10000: r"C:\Windows\a.dll"}, r"\Windows\a.dll", False),
+        (FakeVad(), {0x10000: r"C:\Windows\a.dll"}, None, False),
+    ],
+)
+def test_windows_regions_tell_no_file_from_no_name(vad, modules, path, name_missing):
+    region = WindowsProcesses._region(vad, [], modules)
+    assert (region.file_path, region.name_missing) == (path, name_missing)
 
 
 def test_reports_missing_pages():

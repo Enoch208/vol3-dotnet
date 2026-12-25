@@ -18,10 +18,15 @@ class Region:
     file_path: Optional[str] = None
     writable: bool = False
     file_deleted: bool = False
+    name_missing: bool = False  # The OS maps a file here, but the capture does not hold its name.
 
     @property
     def size(self) -> int:
         return self.end - self.start
+
+    @property
+    def has_file(self) -> bool:
+        return bool(self.file_path) or self.name_missing
 
 
 class ProcessMemory:
